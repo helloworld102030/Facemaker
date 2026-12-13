@@ -23,14 +23,14 @@ class AndroidExportTest {
                 context.assets.open("base.zip").use {
                     FacePackage.build(it, face, preview(face), code, key, apk)
                 }
+                val result = validator.validate(apk, context.packageName)
+                assertTrue(result.failures().joinToString { it.failureMessage() }, result.failures().isEmpty())
+                assertTrue(result.validationToken().isNotBlank())
                 val pkg = requireNotNull(context.packageManager.getPackageArchiveInfo(
                     apk.path, PackageManager.GET_SIGNING_CERTIFICATES))
                 assertEquals(Sync.PACKAGE, pkg.packageName)
                 assertEquals(code.toLong(), pkg.longVersionCode)
                 assertArrayEquals(cert, pkg.signingInfo!!.apkContentsSigners.single().toByteArray())
-                val result = validator.validate(apk, context.packageName)
-                assertTrue(result.failures().joinToString { it.failureMessage() }, result.failures().isEmpty())
-                assertTrue(result.validationToken().isNotBlank())
             }
         } finally { apk.delete() }
     }
