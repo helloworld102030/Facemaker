@@ -22,7 +22,7 @@ import kotlinx.coroutines.withContext
 
 // Only the generated, resource-only package uses this local key. The phone
 // and watch apps themselves must have identical Gradle signing credentials.
-private fun designKey(): KeyStore.PrivateKeyEntry {
+internal fun designKey(): KeyStore.PrivateKeyEntry {
     val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
     val alias = "FaceMakerDesign"
     if (!store.containsAlias(alias)) {
@@ -39,7 +39,7 @@ private fun designKey(): KeyStore.PrivateKeyEntry {
     return store.getEntry(alias, null) as KeyStore.PrivateKeyEntry
 }
 
-private fun preview(layout: FaceLayout): ByteArray {
+internal fun preview(layout: FaceLayout): ByteArray {
     val d = WatchXml.D
     val bitmap = Bitmap.createBitmap(d, d, Bitmap.Config.ARGB_8888)
     return try {

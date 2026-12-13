@@ -13,6 +13,7 @@ android {
         applicationId = "com.kai.facemaker"
         minSdk = 30
         targetSdk = 36
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         versionCode = 2
         versionName = "2.0"
     }
@@ -79,14 +80,19 @@ tasks.withType<Test>().configureEach {
 }
 android.packaging.resources.excludes += setOf("META-INF/versions/9/OSGI-INF/MANIFEST.MF", "META-INF/DEPENDENCIES")
 
+// Guava already supplies ListenableFuture, including for AndroidX callers.
+configurations.configureEach {
+    exclude(group = "com.google.guava", module = "listenablefuture")
+}
+
 dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.10.2")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     implementation("com.android.tools.build:apksig:9.2.1")
     // Google requires the latest published validator for each new design.
-    implementation("com.google.android.wearable.watchface.validator:validator-push-android:1.1.0-alpha01") {
-        exclude(group = "com.google.guava", module = "listenablefuture")
-    }
+    implementation("com.google.android.wearable.watchface.validator:validator-push-android:1.1.0-alpha01")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
     testImplementation("com.google.android.wearable.watchface.validator:validator-push:1.1.0-alpha01")

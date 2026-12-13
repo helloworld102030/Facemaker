@@ -30,7 +30,7 @@ class FacePackageTest {
             Presets.defaultElement(ElementType.TEXT).copy(text = "A & B <3", font = "serif"),
             Presets.defaultElement(ElementType.DATE).copy(text = "yyyy-MM-dd", font = "condensed")
         ))
-        val base = File(System.getProperty("face.base"))
+        val base = File(requireNotNull(System.getProperty("face.base")))
         val preview = ZipFile(base).use { z ->
             z.getInputStream(z.entries().asSequence().single { it.name.endsWith("/preview.png") }).readBytes()
         }
