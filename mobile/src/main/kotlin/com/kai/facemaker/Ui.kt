@@ -109,19 +109,47 @@ fun EditorScreen(state: EditorState) {
             .systemBarsPadding()
             .padding(horizontal = 12.dp, vertical = 8.dp)
     ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("Face Maker", style = MaterialTheme.typography.titleLarge)
+            Button(
+                enabled = !busy,
+                onClick = {
+                    val design = state.layout
+                    state.save()
+                    busy = true
+                    scope.launch {
+                        try {
+                            sendToWatch(context.applicationContext, design)
+                        } catch (ex: CancellationException) {
+                            throw ex
+                        } catch (ex: Exception) {
+                            val error = "Send failed. " + (ex.message ?: ex.javaClass.simpleName).take(240)
+                            prefs.edit().putString(Sync.MESSAGE, error).apply()
+                        } finally {
+                            busy = false
+                            status = prefs.getString(Sync.MESSAGE, "").orEmpty()
+                        }
+                    }
+                }
+            ) { Text(if (busy) "Checking design…" else "Send to watch") }
+        }
+        if (!busy && status.isNotBlank()) {
+            Text(status, style = MaterialTheme.typography.bodySmall, maxLines = 3,
+                color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(bottom = 8.dp))
+        }
         FacePreview(
             layout = state.layout,
-            selectedId = state.selectedId,
             ambient = ambientPreview,
             onMove = { id, dx, dy -> state.move(id, dx, dy) },
-            onTapAt = { nx, ny -> state.selectNear(nx, ny) },
+            onSelect = { state.selectedId = it },
             modifier = Modifier
                 .fillMaxWidth(0.62f)
                 .align(Alignment.CenterHorizontally)
         )
 
         Text(
-            "Tap the face to pick something, then drag to move it.",
+            "Tap to select  ·  Drag to move",
             style = MaterialTheme.typography.bodySmall,
             modifier = Modifier
                 .padding(top = 6.dp)
@@ -193,31 +221,7 @@ fun EditorScreen(state: EditorState) {
                 }
             }
 
-            Button(
-                enabled = !busy,
-                onClick = {
-                    val design = state.layout
-                    state.save()
-                    busy = true
-                    scope.launch {
-                        try {
-                            sendToWatch(context.applicationContext, design)
-                        } catch (ex: CancellationException) {
-                            throw ex
-                        } catch (ex: Exception) {
-                            val error = "Send failed. " + (ex.message ?: ex.javaClass.simpleName).take(240)
-                            prefs.edit().putString(Sync.MESSAGE, error).apply()
-                        } finally {
-                            busy = false
-                            status = prefs.getString(Sync.MESSAGE, "").orEmpty()
-                        }
-                    }
-                },
-                modifier = Modifier.fillMaxWidth()
-            ) { Text(if (busy) "Checking design…" else "Send to watch") }
-            if (!busy && status.isNotBlank()) Text(status, style = MaterialTheme.typography.bodySmall)
-
-            SwitchRow("Preview always-on (dimmed) mode", ambientPreview) { ambientPreview = it }
+            SwitchRow("Always-on preview", ambientPreview) { ambientPreview = it }
 
             Text("Elements", style = MaterialTheme.typography.titleMedium)
             Row(
@@ -253,10 +257,9 @@ fun EditorScreen(state: EditorState) {
 @Composable
 fun FacePreview(
     layout: FaceLayout,
-    selectedId: String?,
     ambient: Boolean,
     onMove: (String, Float, Float) -> Unit,
-    onTapAt: (Float, Float) -> Unit,
+    onSelect: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -273,18 +276,25 @@ fun FacePreview(
     }
 
     // Read the newest values inside long-lived gesture handlers without restarting them mid-drag.
-    val currentSelected by rememberUpdatedState(selectedId)
+    val currentLayout by rememberUpdatedState(layout)
+    val currentAmbient by rememberUpdatedState(ambient)
     val currentMove by rememberUpdatedState(onMove)
-    val currentTap by rememberUpdatedState(onTapAt)
+    val select by rememberUpdatedState(onSelect)
+    fun pick(x: Float, y: Float) =
+        drawer.hit(currentLayout, x, y, now, battery, currentAmbient)?.also { select(it) }
 
     Canvas(
         modifier = modifier
             .aspectRatio(1f)
+            .border(1.dp, Color(0xFF363C47), CircleShape)
             .clip(CircleShape)
             .pointerInput(Unit) {
-                detectDragGestures { change, dragAmount ->
+                var dragged: String? = null
+                detectDragGestures(onDragStart = { offset ->
+                    dragged = pick(offset.x / size.width, offset.y / size.height)
+                }) { change, dragAmount ->
                     change.consume()
-                    val id = currentSelected
+                    val id = dragged
                     if (id != null) {
                         currentMove(id, dragAmount.x / size.width, dragAmount.y / size.height)
                     }
@@ -292,7 +302,7 @@ fun FacePreview(
             }
             .pointerInput(Unit) {
                 detectTapGestures { offset ->
-                    currentTap(offset.x / size.width, offset.y / size.height)
+                    pick(offset.x / size.width, offset.y / size.height)
                 }
             }
     ) {
@@ -310,7 +320,7 @@ fun ElementEditor(
     onDelete: () -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("Edit: " + e.type.label, style = MaterialTheme.typography.titleMedium)
+        Text(e.type.label, style = MaterialTheme.typography.titleMedium)
 
         LabeledSlider("Size", e.size, 0.01f..0.5f) { v -> onChange { it.copy(size = v) } }
         LabeledSlider("Position X", e.x, 0f..1f) { v -> onChange { it.copy(x = v) } }
@@ -389,7 +399,11 @@ fun SwitchRow(label: String, checked: Boolean, onChecked: (Boolean) -> Unit) {
 
 @Composable
 fun ColorPicker(current: Int, onPick: (Int) -> Unit) {
-    var hue by remember { mutableStateOf(200f) }
+    var hue by remember(current) {
+        val hsv = FloatArray(3)
+        android.graphics.Color.colorToHSV(current, hsv)
+        mutableStateOf(hsv[0])
+    }
     Column {
         Row(
             modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -411,7 +425,7 @@ fun ColorPicker(current: Int, onPick: (Int) -> Unit) {
                 )
             }
         }
-        Text("Custom hue", style = MaterialTheme.typography.labelSmall)
+        Text("Custom hue   #" + current.toUInt().toString(16).takeLast(6).uppercase(), style = MaterialTheme.typography.labelSmall)
         Slider(
             value = hue,
             onValueChange = { h ->

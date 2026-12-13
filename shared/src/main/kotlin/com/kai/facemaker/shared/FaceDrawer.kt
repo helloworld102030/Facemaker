@@ -11,6 +11,8 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.cos
 import kotlin.math.min
+import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.sin
 
 /** Draws the interactive preview and the watch picker thumbnail. */
@@ -91,6 +93,45 @@ class FaceDrawer {
             }
         }
         if (ambient) canvas.restore()
+    }
+
+    /** Test the drawn geometry in normalized dial coordinates, front to back. */
+    fun hit(layout: FaceLayout, x: Float, y: Float, time: ZonedDateTime,
+            battery: Int, ambient: Boolean): String? {
+        val candidates = layout.elements.asReversed().filter { !ambient || it.inAmbient }
+        val distances = candidates.map { e ->
+            val dx = x - e.x
+            val dy = y - e.y
+            val d = hypot(dx, dy)
+            val hand = Geometry.hands[e.type]
+            val distance = when {
+                hand != null -> {
+                    val rad = Math.toRadians(hand.degrees(time).toDouble())
+                    val ux = sin(rad).toFloat()
+                    val uy = -cos(rad).toFloat()
+                    val t = (dx*ux + dy*uy).coerceIn(-e.size*hand.tail, e.size)
+                    hypot(dx - t*ux, dy - t*uy) - hand.width/2
+                }
+                e.type.isText -> {
+                    val label = when (e.type) {
+                        ElementType.TEXT -> e.text
+                        ElementType.BATTERY_TEXT -> "$battery%"
+                        else -> format(time, Geometry.pattern(e, ambient))
+                    }
+                    reset()
+                    paint.typeface = typefaceFor(e)
+                    paint.textSize = e.size * WatchXml.D
+                    val half = paint.measureText(label) / (2 * WatchXml.D)
+                    maxOf(abs(dx) - half, abs(dy) - e.size * .48f)
+                }
+                e.type == ElementType.CIRCLE -> d - e.size
+                e.type == ElementType.TICKS -> abs(d - e.size + .024f) - .024f
+                e.type == ElementType.BATTERY_RING -> abs(d - e.size) - Geometry.BATTERY/2
+                else -> abs(d - e.size) - Geometry.RING/2
+            }
+            e.id to distance.coerceAtLeast(0f)
+        }
+        return distances.minByOrNull { it.second }?.takeIf { it.second <= .04f }?.first
     }
 
     private fun reset() {

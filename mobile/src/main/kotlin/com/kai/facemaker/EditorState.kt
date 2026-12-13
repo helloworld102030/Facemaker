@@ -9,7 +9,6 @@ import com.kai.facemaker.shared.FaceElement
 import com.kai.facemaker.shared.FaceJson
 import com.kai.facemaker.shared.FaceLayout
 import com.kai.facemaker.shared.Presets
-import kotlin.math.hypot
 
 /** All editor state. The layout is autosaved by the UI after each change. */
 class EditorState(private val prefs: SharedPreferences) {
@@ -66,11 +65,5 @@ class EditorState(private val prefs: SharedPreferences) {
     fun applyPreset(preset: FaceLayout) {
         layout = preset
         selectedId = preset.elements.firstOrNull()?.id
-    }
-
-    /** Selects the element whose anchor is closest to a tap (coordinates are 0..1). */
-    fun selectNear(nx: Float, ny: Float) {
-        val best = layout.elements.minByOrNull { hypot(it.x - nx, it.y - ny) } ?: return
-        if (hypot(best.x - nx, best.y - ny) < 0.2f) selectedId = best.id
     }
 }
