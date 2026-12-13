@@ -52,20 +52,23 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           cache-read-only: true
-      - name: Create Android 16 device
+      - name: Create Android 17 device
         run: |
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
           export JAVA_HOME="$JAVA_HOME_21_X64"
           export ANDROID_USER_HOME="$HOME/.android"
           export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
           mkdir -p "$ANDROID_AVD_HOME"
-          image="system-images;android-36;google_apis;x86_64"
+          # Android 17 SDK image IDs may include a minor API revision.
+          image=$(sdkmanager --list | awk '$1 ~ /^system-images;android-37([.][0-9]+)?;google_apis;x86_64$/ {print $1}' | sort -V | tail -1)
+          test -n "$image"
+          echo "Testing with $image"
           sdkmanager --install emulator "$image"
           echo no | avdmanager create avd --force -n phone -k "$image" -d pixel_5 -p "$ANDROID_AVD_HOME/phone.avd"
           avdmanager list avd
           if [ ! -f "$ANDROID_AVD_HOME/phone.ini" ]; then
             test -s "$ANDROID_AVD_HOME/phone.avd/config.ini"
-            printf "avd.ini.encoding=UTF-8\npath=%s\ntarget=android-36\n" "$ANDROID_AVD_HOME/phone.avd" > "$ANDROID_AVD_HOME/phone.ini"
+            printf "avd.ini.encoding=UTF-8\npath=%s\ntarget=android-37\n" "$ANDROID_AVD_HOME/phone.avd" > "$ANDROID_AVD_HOME/phone.ini"
           fi
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           echo "ANDROID_USER_HOME=$ANDROID_USER_HOME" >> "$GITHUB_ENV"
@@ -81,7 +84,12 @@ jobs:
           pid=$!
           for i in {1..150}; do
             if ! kill -0 "$pid"; then break; fi
-            if adb -s emulator-5554 shell getprop sys.boot_completed | grep -q 1; then adb devices; exit 0; fi
+            if adb -s emulator-5554 shell getprop sys.boot_completed | grep -q 1; then
+              adb devices
+              adb shell getprop ro.build.version.release
+              test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = 37
+              exit 0
+            fi
             if (( i % 15 == 0 )); then adb devices; tail -5 "$RUNNER_TEMP/emulator.log"; fi
             sleep 2
           done
