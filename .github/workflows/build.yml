@@ -52,18 +52,39 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           cache-read-only: true
-      - name: Run export on Android with a real Keystore
+      - name: Create Android 15 device
         run: |
-          chmod +x gradlew
-          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
-          image="system-images;android-35;google_apis;x86_64"
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
           export JAVA_HOME="$JAVA_HOME_21_X64"
+          export ANDROID_USER_HOME="$HOME/.android"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          image="system-images;android-35;google_apis;x86_64"
           sdkmanager --install emulator "$image"
-          echo no | avdmanager create avd -n phone -k "$image"
-          export JAVA_HOME="$JAVA_HOME_17_X64"
+          echo no | avdmanager create avd --force -n phone -k "$image" -d pixel_5 -p "$ANDROID_AVD_HOME/phone.avd"
+          avdmanager list avd
+          if [ ! -f "$ANDROID_AVD_HOME/phone.ini" ]; then
+            test -s "$ANDROID_AVD_HOME/phone.avd/config.ini"
+            printf "avd.ini.encoding=UTF-8\npath=%s\ntarget=android-35\n" "$ANDROID_AVD_HOME/phone.avd" > "$ANDROID_AVD_HOME/phone.ini"
+          fi
+          echo "ANDROID_USER_HOME=$ANDROID_USER_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
+          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx phone
+      - name: Boot emulator
+        run: |
           sudo chgrp "$(id -gn)" /dev/kvm
           sudo chmod g+rw /dev/kvm
           "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-snapshot -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          pid=$!
+          for i in {1..90}; do
+            if ! kill -0 "$pid"; then break; fi
+            if adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; then exit 0; fi
+            sleep 2
+          done
+          tail -100 "$RUNNER_TEMP/emulator.log"
+          exit 1
+      - name: Run export on Android with Keystore
+        run: |
+          chmod +x gradlew
           trap 'adb emu kill || true' EXIT
-          timeout 240 sh -c 'until adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do sleep 3; done' || { tail -100 "$RUNNER_TEMP/emulator.log"; exit 1; }
           ./gradlew --no-daemon :mobile:connectedDebugAndroidTest || { adb logcat -d -s TestRunner AndroidRuntime | tail -100; exit 1; }
