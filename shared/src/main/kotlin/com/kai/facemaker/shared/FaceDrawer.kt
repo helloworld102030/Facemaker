@@ -6,22 +6,19 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
 import java.time.ZonedDateTime
-import java.time.format.DateTimeFormatter
+import android.icu.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.sin
 
-/**
- * Draws a [FaceLayout] onto an Android Canvas. The phone preview and the watch
- * renderer both call this, so what you see in the editor is what the watch draws.
- * Not thread-safe: use one instance per renderer.
- */
+/** Draws the interactive preview and the watch picker thumbnail. */
 class FaceDrawer {
 
     private val paint = Paint()
     private val rect = RectF()
-    private val formatters = HashMap<String, DateTimeFormatter>()
+    private val formatters = android.util.LruCache<String, SimpleDateFormat>(20)
     private val typefaces = HashMap<String, Typeface>()
 
     fun draw(
@@ -39,6 +36,7 @@ class FaceDrawer {
 
         canvas.drawColor(if (ambient) Color.BLACK else layout.background)
 
+        if (ambient) canvas.saveLayerAlpha(0f, 0f, width, height, Geometry.AMBIENT_ALPHA)
         for (e in layout.elements) {
             if (ambient && !e.inAmbient) continue
             val cx = ox + e.x * s
@@ -46,19 +44,8 @@ class FaceDrawer {
             val r = e.size * s
 
             when (e.type) {
-                ElementType.TIME -> {
-                    val seconds = e.showSeconds && !ambient
-                    val pattern = when {
-                        e.use24h && seconds -> "HH:mm:ss"
-                        e.use24h -> "HH:mm"
-                        seconds -> "h:mm:ss"
-                        else -> "h:mm"
-                    }
-                    drawText(canvas, format(time, pattern), cx, cy, r, e)
-                }
-
-                ElementType.DATE ->
-                    drawText(canvas, format(time, e.text.ifBlank { "EEE d MMM" }), cx, cy, r, e)
+                ElementType.TIME, ElementType.DATE ->
+                    drawText(canvas, format(time, Geometry.pattern(e, ambient)), cx, cy, r, e)
 
                 ElementType.BATTERY_TEXT ->
                     drawText(canvas, "$batteryPercent%", cx, cy, r, e)
@@ -66,19 +53,9 @@ class FaceDrawer {
                 ElementType.TEXT ->
                     drawText(canvas, e.text, cx, cy, r, e)
 
-                ElementType.HOUR_HAND -> {
-                    val angle = ((time.hour % 12) + time.minute / 60f) * 30f
-                    drawHand(canvas, cx, cy, angle, r, s * 0.035f, e.color, r * 0.12f)
-                }
-
-                ElementType.MINUTE_HAND -> {
-                    val angle = (time.minute + time.second / 60f) * 6f
-                    drawHand(canvas, cx, cy, angle, r, s * 0.025f, e.color, r * 0.12f)
-                }
-
-                ElementType.SECOND_HAND -> {
-                    val angle = time.second * 6f
-                    drawHand(canvas, cx, cy, angle, r, s * 0.01f, e.color, r * 0.2f)
+                ElementType.HOUR_HAND, ElementType.MINUTE_HAND, ElementType.SECOND_HAND -> {
+                    val hand = Geometry.hands.getValue(e.type)
+                    drawHand(canvas, cx, cy, hand.degrees(time), r, s * hand.width, e.color, r * hand.tail)
                 }
 
                 ElementType.TICKS -> drawTicks(canvas, cx, cy, r, s, e.color)
@@ -94,14 +71,14 @@ class FaceDrawer {
                     reset()
                     paint.color = e.color
                     paint.style = Paint.Style.STROKE
-                    paint.strokeWidth = s * 0.008f
+                    paint.strokeWidth = s * Geometry.RING
                     canvas.drawCircle(cx, cy, r, paint)
                 }
 
                 ElementType.BATTERY_RING -> {
                     reset()
                     paint.style = Paint.Style.STROKE
-                    paint.strokeWidth = s * 0.03f
+                    paint.strokeWidth = s * Geometry.BATTERY
                     paint.strokeCap = Paint.Cap.ROUND
                     rect.set(cx - r, cy - r, cx + r, cy + r)
                     // faint full track, then the filled part
@@ -113,6 +90,7 @@ class FaceDrawer {
                 }
             }
         }
+        if (ambient) canvas.restore()
     }
 
     private fun reset() {
@@ -121,15 +99,11 @@ class FaceDrawer {
     }
 
     private fun format(time: ZonedDateTime, pattern: String): String {
-        val f = formatters.getOrPut(pattern) {
-            try {
-                DateTimeFormatter.ofPattern(pattern, Locale.getDefault())
-            } catch (ex: Exception) {
-                DateTimeFormatter.ofPattern("EEE d MMM", Locale.getDefault())
-            }
-        }
         return try {
-            time.format(f)
+            val f = formatters.get(pattern) ?: SimpleDateFormat(pattern, Locale.getDefault())
+                .also { formatters.put(pattern, it) }
+            f.timeZone = android.icu.util.TimeZone.getTimeZone(time.zone.id)
+            f.format(Date.from(time.toInstant()))
         } catch (ex: Exception) {
             "?"
         }
@@ -138,14 +112,7 @@ class FaceDrawer {
     private fun typefaceFor(e: FaceElement): Typeface {
         val key = e.font + "|" + e.bold
         return typefaces.getOrPut(key) {
-            val family = when (e.font) {
-                "serif" -> "serif"
-                "mono" -> "monospace"
-                "condensed" -> "sans-serif-condensed"
-                "light" -> "sans-serif-light"
-                else -> "sans-serif"
-            }
-            Typeface.create(family, if (e.bold) Typeface.BOLD else Typeface.NORMAL)
+            Typeface.create(Geometry.family(e), if (e.bold) Typeface.BOLD else Typeface.NORMAL)
         }
     }
 
@@ -188,8 +155,8 @@ class FaceDrawer {
         paint.strokeCap = Paint.Cap.ROUND
         for (i in 0 until 60) {
             val major = i % 5 == 0
-            val len = if (major) s * 0.07f else s * 0.03f
-            paint.strokeWidth = if (major) s * 0.012f else s * 0.006f
+            val len = s * Geometry.tickLength(major)
+            paint.strokeWidth = s * Geometry.tickWidth(major)
             val rad = Math.toRadians(i * 6.0)
             val dx = sin(rad).toFloat()
             val dy = -cos(rad).toFloat()

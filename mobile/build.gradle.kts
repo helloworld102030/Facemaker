@@ -80,13 +80,16 @@ tasks.withType<Test>().configureEach {
 android.packaging.resources.excludes += setOf("META-INF/versions/9/OSGI-INF/MANIFEST.MF", "META-INF/DEPENDENCIES")
 
 dependencies {
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.10.2")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     implementation("com.android.tools.build:apksig:9.2.1")
-    implementation("com.google.android.wearable.watchface.validator:validator-push-android:1.0.0-alpha10") {
+    // Google requires the latest published validator for each new design.
+    implementation("com.google.android.wearable.watchface.validator:validator-push-android:1.+") {
         exclude(group = "com.google.guava", module = "listenablefuture")
     }
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
-    testImplementation("com.google.android.wearable.watchface.validator:validator-push:1.0.0-alpha10")
+    testImplementation("com.google.android.wearable.watchface.validator:validator-push:1.+")
     implementation(platform("androidx.compose:compose-bom:2024.10.01"))
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.foundation:foundation")

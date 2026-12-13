@@ -21,7 +21,7 @@ jobs:
       - name: Build phone and watch APKs
         run: |
           chmod +x gradlew
-          ./gradlew --no-daemon :mobile:testDebugUnitTest :mobile:assembleDebug :wear:assembleDebug
+          ./gradlew --no-daemon --continue :mobile:testDebugUnitTest :mobile:assembleDebug :wear:assembleDebug
 
       - uses: actions/upload-artifact@v4
         with:

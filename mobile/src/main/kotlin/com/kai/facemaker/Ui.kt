@@ -50,7 +50,12 @@ import androidx.compose.ui.unit.dp
 import com.kai.facemaker.shared.ElementType
 import com.kai.facemaker.shared.FaceDrawer
 import com.kai.facemaker.shared.FaceElement
-import com.kai.facemaker.shared.FaceJson
+import com.kai.facemaker.shared.Sync
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
+import android.content.SharedPreferences
 import com.kai.facemaker.shared.FaceLayout
 import com.kai.facemaker.shared.Presets
 import java.time.ZonedDateTime
@@ -74,6 +79,20 @@ private val Fonts: List<Pair<String, String>> = listOf(
 @Composable
 fun EditorScreen(state: EditorState) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val prefs = remember { context.getSharedPreferences("facemaker", 0) }
+    var busy by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf(prefs.getString(Sync.MESSAGE, "").orEmpty()) }
+    DisposableEffect(prefs) {
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { p, key ->
+            if (key == Sync.MESSAGE) status = p.getString(key, "").orEmpty()
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose {
+            prefs.unregisterOnSharedPreferenceChangeListener(listener)
+            state.save()
+        }
+    }
     var ambientPreview by remember { mutableStateOf(false) }
     var templatesOpen by remember { mutableStateOf(false) }
     var addOpen by remember { mutableStateOf(false) }
@@ -175,9 +194,28 @@ fun EditorScreen(state: EditorState) {
             }
 
             Button(
-                onClick = { sendToWatch(context, FaceJson.toJson(state.layout)) },
+                enabled = !busy,
+                onClick = {
+                    val design = state.layout
+                    state.save()
+                    busy = true
+                    scope.launch {
+                        try {
+                            sendToWatch(context.applicationContext, design)
+                        } catch (ex: CancellationException) {
+                            throw ex
+                        } catch (ex: Exception) {
+                            val error = "Send failed. " + (ex.message ?: ex.javaClass.simpleName).take(240)
+                            prefs.edit().putString(Sync.MESSAGE, error).apply()
+                        } finally {
+                            busy = false
+                            status = prefs.getString(Sync.MESSAGE, "").orEmpty()
+                        }
+                    }
+                },
                 modifier = Modifier.fillMaxWidth()
-            ) { Text("Send to watch") }
+            ) { Text(if (busy) "Checking design…" else "Send to watch") }
+            if (!busy && status.isNotBlank()) Text(status, style = MaterialTheme.typography.bodySmall)
 
             SwitchRow("Preview always-on (dimmed) mode", ambientPreview) { ambientPreview = it }
 
@@ -223,13 +261,14 @@ fun FacePreview(
 ) {
     val context = LocalContext.current
     val drawer = remember { FaceDrawer() }
-    val battery = remember { phoneBattery(context) }
+    var battery by remember { mutableStateOf(phoneBattery(context)) }
 
     var now by remember { mutableStateOf(ZonedDateTime.now()) }
     LaunchedEffect(Unit) {
         while (true) {
             now = ZonedDateTime.now()
-            delay(1000)
+            if (now.second % 30 == 0) battery = phoneBattery(context)
+            delay(1000L - now.nano / 1_000_000)
         }
     }
 
