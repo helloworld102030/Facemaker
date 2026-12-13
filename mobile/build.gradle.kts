@@ -6,15 +6,15 @@ plugins {
 
 android {
     namespace = "com.kai.facemaker"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         // Must be identical to the watch module so the Data Layer connects them.
         applicationId = "com.kai.facemaker"
-        minSdk = 26
-        targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
+        minSdk = 30
+        targetSdk = 36
+        versionCode = 2
+        versionName = "2.0"
     }
 
     // Both APKs are signed with the same key (also required by the Data Layer).
@@ -46,7 +46,47 @@ android {
     }
 }
 
+// Build the binary manifest and resource table once, on the development machine.
+// The phone only needs to replace two resources and sign the resulting APK.
+val generatedAssets = layout.buildDirectory.dir("generated/faceAssets")
+val sdkPath = android.sdkDirectory
+val toolsPath = sdkPath.resolve("build-tools/" + android.buildToolsVersion)
+val prepareFace by tasks.registering {
+    val src = rootProject.file("face")
+    val preview = rootProject.file("wear/src/main/res/drawable-nodpi/preview.png")
+    inputs.dir(src)
+    inputs.file(preview)
+    outputs.dir(generatedAssets)
+    doLast {
+        val output = generatedAssets.get().asFile.apply { mkdirs() }
+        val res = temporaryDir.resolve("res")
+        src.resolve("res").copyRecursively(res, overwrite = true)
+        preview.copyTo(res.resolve("drawable-nodpi/preview.png"), overwrite = true)
+        val aapt = toolsPath.resolve(if (System.getProperty("os.name").startsWith("Windows")) "aapt2.exe" else "aapt2")
+        val compiled = temporaryDir.resolve("compiled.zip")
+        project.exec { commandLine(aapt, "compile", "--dir", res, "-o", compiled) }
+        project.exec {
+            commandLine(aapt, "link", "-I", sdkPath.resolve("platforms/android-36/android.jar"),
+                "--manifest", src.resolve("AndroidManifest.xml"), "-o", output.resolve("base.zip"), compiled)
+        }
+    }
+}
+android.sourceSets["main"].assets.srcDir(generatedAssets)
+tasks.named("preBuild").configure { dependsOn(prepareFace) }
+tasks.withType<Test>().configureEach {
+    dependsOn(prepareFace)
+    systemProperty("face.base", generatedAssets.get().file("base.zip").asFile.absolutePath)
+}
+android.packaging.resources.excludes += setOf("META-INF/versions/9/OSGI-INF/MANIFEST.MF", "META-INF/DEPENDENCIES")
+
 dependencies {
+    implementation("com.android.tools.build:apksig:9.2.1")
+    implementation("com.google.android.wearable.watchface.validator:validator-push-android:1.0.0-alpha10") {
+        exclude(group = "com.google.guava", module = "listenablefuture")
+    }
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
+    testImplementation("com.google.android.wearable.watchface.validator:validator-push:1.0.0-alpha10")
     implementation(platform("androidx.compose:compose-bom:2024.10.01"))
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.foundation:foundation")
@@ -54,4 +94,11 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("com.google.android.gms:play-services-wearable:19.0.0")
+}
+
+configurations.matching { it.name.endsWith("UnitTestRuntimeClasspath") }.configureEach {
+    exclude(group = "com.google.android.wearable.watchface.validator", module = "validator-push-android")
+}
+tasks.withType<Test>().configureEach {
+    testLogging { showStandardStreams = true; exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
 }
